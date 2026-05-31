@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "n8n": {
+      "command": "npx",
+      "args": ["-y", "n8n-mcp@latest"],
+      "env": {
+        "N8N_API_URL": "https://n8n.goodworksonearth.org",
+        "N8N_API_KEY": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI3YmQxMmQxZi1lZDJkLTRjNzgtOWNiNC05NzQxMWNmODY2ZTYiLCJpc3MiOiJuOG4iLCJhdWQiOiJwdWJsaWMtYXBpIiwianRpIjoiNDM3YTk3YTctYzNmZC00NmQwLTkyZmEtMGE0OTQ2MWQ2NTI3IiwiaWF0IjoxNzc5Nzg2MTY0LCJleHAiOjE3ODIzNDU2MDB9.ubH_0XrtAaddtF6tmH8PQBDoOZkUpNt9JHNoONq-W8E",
+        "MCP_MODE": "stdio",
+        "LOG_LEVEL": "error"
+      }
+    }
+  }
+}

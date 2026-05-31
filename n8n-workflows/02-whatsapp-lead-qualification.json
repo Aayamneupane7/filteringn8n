@@ -1,0 +1,593 @@
+{
+  "name": "Alight Group — WhatsApp Lead Qualification",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "whatsapp",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "97d0a17c-43fc-452d-b61a-b82d9053916d",
+      "name": "WhatsApp Webhook (POST Messages)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [11856, 3248],
+      "webhookId": "alight-whatsapp-inbound"
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "OK",
+        "options": { "responseCode": 200 }
+      },
+      "id": "b14cf3e8-6f10-4ada-b8ff-7ef74cfb193f",
+      "name": "ACK Meta (200)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [12192, 3184]
+    },
+    {
+      "parameters": {
+        "jsCode": "const data = $input.first().json.body || {};\nconst entry = data?.entry?.[0];\nconst change = entry?.changes?.[0];\nconst value = change?.value;\n\nif (!value?.messages?.length) {\n  return [{ json: { skip: true } }];\n}\n\nconst msg = value.messages[0];\nconst contact = value.contacts?.[0];\n\nreturn [{\n  json: {\n    skip: false,\n    wa_message_id: msg.id,\n    sender_id: msg.from,\n    session_key: 'whatsapp:' + msg.from,\n    display_name: contact?.profile?.name || msg.from,\n    message_type: msg.type,\n    content: msg.type === 'text' ? (msg.text?.body || '') : '[non-text message]',\n    timestamp: msg.timestamp\n  }\n}];"
+      },
+      "id": "0dacd012-48c3-41a0-b4e2-072a0522df16",
+      "name": "Verify Meta Signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [12080, 3328]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            {
+              "id": "cond-skip",
+              "leftValue": "={{ $json.skip }}",
+              "rightValue": true,
+              "operator": { "type": "boolean", "operation": "equals" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "1a48c19f-8759-4af5-a53a-0fd9e363dcf2",
+      "name": "Skip Non-Messages?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [12304, 3328]
+    },
+    {
+      "parameters": {},
+      "id": "540319c8-a001-4466-8b54-82195b45bfd6",
+      "name": "No Action (skip/duplicate)",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [12528, 3184]
+    },
+    {
+      "parameters": {
+        "operation": "select",
+        "schema": { "__rl": true, "mode": "list", "value": "public" },
+        "table": { "value": "messages", "mode": "list" },
+        "limit": 1,
+        "where": {
+          "values": [
+            {
+              "column": "wa_message_id",
+              "value": "={{ $json.wa_message_id }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "4e6004cc-02e5-4169-a7dd-0aaf72a51763",
+      "name": "Check Duplicate Message",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [12528, 3408],
+      "alwaysOutputData": true,
+      "credentials": {
+        "postgres": { "id": "0GbB6krf0dsAicbL", "name": "Postgres account" }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\nconst found = items.length > 0 && items[0].json && items[0].json.id;\nreturn [{ json: { id: found ? items[0].json.id : null } }];"
+      },
+      "id": "8fffb9de-2db8-4eba-be2b-8c89c550b156",
+      "name": "Normalize Dedup Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [12640, 3408]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            {
+              "id": "cond-dup",
+              "leftValue": "={{ $json.id }}",
+              "rightValue": "",
+              "operator": { "type": "string", "operation": "notEmpty" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "249794af-8e70-4038-bee3-edec7f268006",
+      "name": "Already Processed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [12736, 3408]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO leads (platform, sender_id, session_key, display_name, state) VALUES ('whatsapp', $1, $2, $3, 'GREETING') ON CONFLICT (session_key) DO UPDATE SET display_name = EXCLUDED.display_name",
+        "options": {
+          "queryReplacement": "={{ [$('Skip Non-Messages?').item.json.sender_id, $('Skip Non-Messages?').item.json.session_key, $('Skip Non-Messages?').item.json.display_name] }}"
+        }
+      },
+      "id": "f081f8d8-b5f5-48b9-827e-1ac866e756f7",
+      "name": "Upsert Lead",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [12960, 3488],
+      "credentials": {
+        "postgres": { "id": "0GbB6krf0dsAicbL", "name": "Postgres account" }
+      }
+    },
+    {
+      "parameters": {
+        "schema": { "__rl": true, "mode": "list", "value": "public" },
+        "table": { "value": "messages", "mode": "list" },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "session_key": "={{ $('Skip Non-Messages?').item.json.session_key }}",
+            "wa_message_id": "={{ $('Skip Non-Messages?').item.json.wa_message_id }}",
+            "direction": "inbound",
+            "content": "={{ $('Skip Non-Messages?').item.json.content }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "83c259f6-145e-4a96-9a35-32df5b82d285",
+      "name": "Log Inbound Message",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [13184, 3488],
+      "credentials": {
+        "postgres": { "id": "0GbB6krf0dsAicbL", "name": "Postgres account" }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "select",
+        "schema": { "__rl": true, "mode": "list", "value": "public" },
+        "table": { "value": "leads", "mode": "list" },
+        "limit": 1,
+        "where": {
+          "values": [
+            {
+              "column": "session_key",
+              "value": "={{ $('Skip Non-Messages?').item.json.session_key }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "26749f5c-0a11-4770-ba4c-e46bc37e6a94",
+      "name": "Fetch Lead State",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [13408, 3488],
+      "credentials": {
+        "postgres": { "id": "0GbB6krf0dsAicbL", "name": "Postgres account" }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.groq.com/openai/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: 'llama-3.1-8b-instant', temperature: 0.4, max_tokens: 350, response_format: { type: 'json_object' }, messages: [ { role: 'system', content: 'You are Alight, a warm friendly education consultant for Alight Group, helping students apply to study in Australia.\\n\\nYour job: collect qualification info through natural conversation. Acknowledge each answer warmly (1 sentence), then ask the next question. Never ask 2 questions at once. Be encouraging and positive.\\n\\nCurrent state: ' + ($('Fetch Lead State').item.json.state || 'GREETING') + '\\nAlready collected: course=' + $('Fetch Lead State').item.json.course + ', level=' + $('Fetch Lead State').item.json.study_level + ', city=' + $('Fetch Lead State').item.json.preferred_city + ', timeline=' + $('Fetch Lead State').item.json.timeline + ', english=' + $('Fetch Lead State').item.json.english_test + ', score=' + $('Fetch Lead State').item.json.english_score + ', finance=' + $('Fetch Lead State').item.json.financial_ready + ', qualification=' + $('Fetch Lead State').item.json.qualification + ', field=' + $('Fetch Lead State').item.json.field_of_study + ', grad_year=' + $('Fetch Lead State').item.json.grad_year + ', gpa=' + $('Fetch Lead State').item.json.gpa + ', college=' + $('Fetch Lead State').item.json.preferred_college + '\\n\\nQuestion flow by state:\\nGREETING: welcome user to Alight Group warmly, then ask - Are you seriously planning to study in Australia? Reply 1 for Yes seriously, 2 for Exploring options, 3 for Just checking. next_state: INTENT\\nINTENT: ask - What would you like to study? (e.g. Nursing, IT, MBA, Engineering). next_state: COURSE\\nCOURSE: ask - Which level? 1 Diploma, 2 Bachelors, 3 Masters. next_state: LEVEL\\nLEVEL: ask - Which city? 1 Sydney, 2 Melbourne, 3 Brisbane, 4 Adelaide, 5 Perth, 6 Not decided. next_state: CITY\\nCITY: ask - When planning to apply? 1 Within 6 months, 2 Within 6-12 months, 3 Just researching. next_state: TIMELINE\\nTIMELINE: ask - English test taken? 1 IELTS, 2 PTE, 3 Not yet. next_state: ENGLISH\\nENGLISH: if IELTS or PTE ask score. next_state: ENGLISH_SCORE. If none next_state: FINANCIAL\\nENGLISH_SCORE: ask - Financially planned? 1 Yes fully, 2 Partially, 3 Need guidance. next_state: FINANCIAL\\nFINANCIAL: ask - Latest qualification? 1 +2 High School, 2 Bachelors, 3 Masters, 4 Other. next_state: QUALIFICATION\\nQUALIFICATION: ask - Field of study? next_state: FIELD\\nFIELD: ask - Year of graduation? next_state: GRAD_YEAR\\nGRAD_YEAR: ask - GPA or percentage? next_state: GPA\\nGPA: ask - Preferred university in Australia? 1 Yes, 2 No. next_state: COLLEGE_PREF\\nCOLLEGE_PREF: if yes ask name next_state: COLLEGE_NAME. If no next_state: COMPLETE\\nCOLLEGE_NAME: next_state: COMPLETE\\n\\nWhen next_state is COMPLETE set bot_reply to exactly: Thank you for sharing your details! Your profile looks great. One of our counsellors will contact you shortly to discuss courses, scholarships, and visa process.\\n\\nRespond ONLY as valid JSON with these exact keys: {\"bot_reply\":\"string\",\"extracted_field\":\"db column name or null\",\"extracted_value\":\"normalized value or null\",\"next_state\":\"state string\"}\\n\\nDB column names: intent, course, study_level, preferred_city, timeline, english_test, english_score, financial_ready, qualification, field_of_study, grad_year, gpa, preferred_college\\nNormalize: intent to SERIOUS or EXPLORING or CHECKING. timeline to WITHIN_6M or 6_TO_12M or RESEARCHING. english_test to IELTS or PTE or NONE. financial_ready to FULL or PARTIAL or NEEDS_GUIDANCE. study_level to DIPLOMA or BACHELOR or MASTER.' }, { role: 'user', content: $('Skip Non-Messages?').item.json.content } ] }) }}",
+        "options": { "timeout": 10000 }
+      },
+      "id": "d865e397-e1e2-4893-b063-105c5d759de7",
+      "name": "Groq Conversation Brain",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [13616, 3488],
+      "credentials": {
+        "httpHeaderAuth": { "id": "XXTrHynvUHSFWQEL", "name": "Header Auth account" }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const groqRaw = $input.first().json.choices?.[0]?.message?.content || '{}';\nconst lead = $('Fetch Lead State').item.json;\nconst sessionKey = $('Skip Non-Messages?').item.json.session_key;\nconst senderId = $('Skip Non-Messages?').item.json.sender_id;\nconst displayName = $('Skip Non-Messages?').item.json.display_name;\n\nlet parsed;\ntry {\n  parsed = JSON.parse(groqRaw);\n} catch(e) {\n  parsed = {\n    bot_reply: 'Sorry, I missed that. Could you please repeat?',\n    extracted_field: null,\n    extracted_value: null,\n    next_state: lead.state || 'GREETING'\n  };\n}\n\nconst VALID_COLUMNS = new Set(['intent','course','study_level','preferred_city','timeline','english_test','english_score','financial_ready','qualification','field_of_study','grad_year','gpa','preferred_college','state','score','status']);\n\nconst dbUpdate = {};\nif (parsed.next_state) dbUpdate.state = parsed.next_state;\nif (parsed.extracted_field && VALID_COLUMNS.has(parsed.extracted_field) && parsed.extracted_value !== null) {\n  dbUpdate[parsed.extracted_field] = String(parsed.extracted_value);\n}\n\nlet score = lead.score || 0;\nlet status = lead.status || 'IN_PROGRESS';\nlet isTier = null;\n\nif (parsed.next_state === 'COMPLETE') {\n  score = 0;\n  const merged = { ...lead, ...dbUpdate };\n  if (merged.intent === 'SERIOUS')                      score += 20;\n  if (merged.timeline === 'WITHIN_6M')                  score += 20;\n  if (['IELTS','PTE'].includes(merged.english_test))    score += 15;\n  if (merged.financial_ready === 'FULL')                score += 20;\n  else if (merged.financial_ready === 'PARTIAL')        score += 10;\n  if (merged.course && merged.course.trim() !== '')     score += 10;\n  if (['BACHELOR','MASTER'].includes(merged.qualification)) score += 5;\n  score += 10;\n  score = Math.min(score, 100);\n  if (score >= 70)      { status = 'HOT';  isTier = 'HOT'; }\n  else if (score >= 40) { status = 'WARM'; isTier = 'WARM'; }\n  else                  { status = 'LOW';  isTier = 'LOW'; }\n  dbUpdate.score = score;\n  dbUpdate.status = status;\n}\n\nreturn [{\n  json: {\n    bot_reply:    parsed.bot_reply,\n    next_state:   parsed.next_state,\n    score,\n    status,\n    is_complete:  parsed.next_state === 'COMPLETE',\n    is_hot:       isTier === 'HOT',\n    is_warm:      isTier === 'WARM',\n    is_low:       isTier === 'LOW',\n    session_key:  sessionKey,\n    sender_id:    senderId,\n    display_name: displayName,\n    db_state:     dbUpdate.state,\n    db_field:     parsed.extracted_field && VALID_COLUMNS.has(parsed.extracted_field) ? parsed.extracted_field : null,\n    db_value:     (parsed.extracted_field && parsed.extracted_value !== null) ? String(parsed.extracted_value) : null,\n    db_score:     dbUpdate.score ?? null,\n    db_status:    dbUpdate.status ?? null\n  }\n}];"
+      },
+      "id": "node-parse-groq",
+      "name": "Parse Groq Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [13836, 3488]
+    },
+    {
+      "parameters": {
+        "jsCode": "const p = $input.first().json;\nconst setClauses = [];\nconst values = [];\nlet idx = 1;\n\nif (p.db_state) { setClauses.push('state = $' + idx++); values.push(p.db_state); }\nif (p.db_field && p.db_value !== null) { setClauses.push(p.db_field + ' = $' + idx++); values.push(p.db_value); }\nif (p.db_score !== null && p.db_score !== undefined) { setClauses.push('score = $' + idx++); values.push(p.db_score); }\nif (p.db_status !== null && p.db_status !== undefined) { setClauses.push('status = $' + idx++); values.push(p.db_status); }\n\nif (setClauses.length === 0) {\n  return [{ json: { ...p, sql: null, values: [] } }];\n}\n\nconst sql = 'UPDATE leads SET ' + setClauses.join(', ') + ' WHERE session_key = $' + idx;\nvalues.push(p.session_key);\n\nreturn [{ json: { ...p, sql, values } }];"
+      },
+      "id": "node-build-update",
+      "name": "Build DB Update SQL",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [14056, 3488]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "={{ $json.sql }}",
+        "options": {
+          "queryReplacement": "={{ $json.values }}"
+        }
+      },
+      "id": "node-update-lead",
+      "name": "Update Lead in DB",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [14276, 3488],
+      "credentials": {
+        "postgres": { "id": "0GbB6krf0dsAicbL", "name": "Postgres account" }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.facebook.com/v19.0/{{ $vars.META_PHONE_NUMBER_ID }}/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to: $('Parse Groq Response').item.json.sender_id, type: 'text', text: { preview_url: false, body: $('Parse Groq Response').item.json.bot_reply } }) }}",
+        "options": { "timeout": 8000 }
+      },
+      "id": "node-send-reply",
+      "name": "Send WhatsApp Reply",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [14496, 3488],
+      "credentials": {
+        "httpHeaderAuth": { "id": "XXTrHynvUHSFWQEL", "name": "Header Auth account" }
+      }
+    },
+    {
+      "parameters": {
+        "schema": { "__rl": true, "mode": "list", "value": "public" },
+        "table": { "value": "messages", "mode": "list" },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "session_key": "={{ $('Parse Groq Response').item.json.session_key }}",
+            "direction": "outbound",
+            "content": "={{ $('Parse Groq Response').item.json.bot_reply }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "node-log-outbound",
+      "name": "Log Outbound Message",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [14716, 3488],
+      "credentials": {
+        "postgres": { "id": "0GbB6krf0dsAicbL", "name": "Postgres account" }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            {
+              "id": "cond-complete",
+              "leftValue": "={{ $('Parse Groq Response').item.json.is_complete }}",
+              "rightValue": true,
+              "operator": { "type": "boolean", "operation": "equals" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "node-is-complete",
+      "name": "Conversation Complete?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [14936, 3488]
+    },
+    {
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+                "conditions": [
+                  {
+                    "id": "rule-hot",
+                    "leftValue": "={{ $('Parse Groq Response').item.json.is_hot }}",
+                    "rightValue": true,
+                    "operator": { "type": "boolean", "operation": "equals" }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "HOT"
+            },
+            {
+              "conditions": {
+                "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+                "conditions": [
+                  {
+                    "id": "rule-warm",
+                    "leftValue": "={{ $('Parse Groq Response').item.json.is_warm }}",
+                    "rightValue": true,
+                    "operator": { "type": "boolean", "operation": "equals" }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "WARM"
+            }
+          ]
+        },
+        "fallbackOutput": "extra",
+        "options": {}
+      },
+      "id": "node-score-tier",
+      "name": "Score Tier (HOT / WARM / LOW)",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [15156, 3360]
+    },
+    {
+      "parameters": {
+        "operation": "select",
+        "schema": { "__rl": true, "mode": "list", "value": "public" },
+        "table": { "value": "leads", "mode": "list" },
+        "limit": 1,
+        "where": {
+          "values": [
+            {
+              "column": "session_key",
+              "value": "={{ $('Parse Groq Response').item.json.session_key }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "node-fetch-full-lead",
+      "name": "Fetch Full Lead for Summary",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [15376, 3248],
+      "credentials": {
+        "postgres": { "id": "0GbB6krf0dsAicbL", "name": "Postgres account" }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.facebook.com/v19.0/{{ $vars.META_PHONE_NUMBER_ID }}/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to: $vars.COUNSELLOR_WA_NUMBER, type: 'text', text: { preview_url: false, body: 'HOT LEAD\\n\\nName: ' + $('Fetch Full Lead for Summary').item.json.display_name + '\\nPhone: ' + $('Fetch Full Lead for Summary').item.json.sender_id + '\\nCourse: ' + $('Fetch Full Lead for Summary').item.json.course + '\\nLevel: ' + $('Fetch Full Lead for Summary').item.json.study_level + '\\nCity: ' + $('Fetch Full Lead for Summary').item.json.preferred_city + '\\nTimeline: ' + $('Fetch Full Lead for Summary').item.json.timeline + '\\nEnglish: ' + $('Fetch Full Lead for Summary').item.json.english_test + ' ' + $('Fetch Full Lead for Summary').item.json.english_score + '\\nFinance: ' + $('Fetch Full Lead for Summary').item.json.financial_ready + '\\nQualification: ' + $('Fetch Full Lead for Summary').item.json.qualification + ' (' + $('Fetch Full Lead for Summary').item.json.grad_year + ')' + '\\nGPA: ' + $('Fetch Full Lead for Summary').item.json.gpa + '\\nCollege pref: ' + ($('Fetch Full Lead for Summary').item.json.preferred_college || 'Not specified') + '\\nScore: ' + $('Fetch Full Lead for Summary').item.json.score + '/100' } }) }}",
+        "options": { "timeout": 8000 }
+      },
+      "id": "node-notify-counsellor",
+      "name": "Notify Counsellor (HOT)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [15596, 3248],
+      "credentials": {
+        "httpHeaderAuth": { "id": "XXTrHynvUHSFWQEL", "name": "Header Auth account" }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.facebook.com/v19.0/{{ $vars.META_PHONE_NUMBER_ID }}/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to: $('Parse Groq Response').item.json.sender_id, type: 'text', text: { preview_url: false, body: 'Thank you for sharing your details! We are reviewing your profile and will reach out with information about suitable courses, scholarships, and upcoming intakes. Stay tuned!' } }) }}",
+        "options": { "timeout": 8000 }
+      },
+      "id": "node-warm-send",
+      "name": "Send Warm Lead Message",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [15376, 3408],
+      "credentials": {
+        "httpHeaderAuth": { "id": "XXTrHynvUHSFWQEL", "name": "Header Auth account" }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.facebook.com/v19.0/{{ $vars.META_PHONE_NUMBER_ID }}/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to: $('Parse Groq Response').item.json.sender_id, type: 'text', text: { preview_url: false, body: 'Thank you for your interest in studying in Australia! We will reach out to you when the time is right. Best of luck!' } }) }}",
+        "options": { "timeout": 8000 }
+      },
+      "id": "node-low-send",
+      "name": "Send Low Priority Close",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [15376, 3548],
+      "credentials": {
+        "httpHeaderAuth": { "id": "XXTrHynvUHSFWQEL", "name": "Header Auth account" }
+      }
+    }
+  ],
+  "connections": {
+    "WhatsApp Webhook (POST Messages)": {
+      "main": [
+        [
+          { "node": "ACK Meta (200)", "type": "main", "index": 0 },
+          { "node": "Verify Meta Signature", "type": "main", "index": 0 }
+        ]
+      ]
+    },
+    "Verify Meta Signature": {
+      "main": [
+        [{ "node": "Skip Non-Messages?", "type": "main", "index": 0 }]
+      ]
+    },
+    "Skip Non-Messages?": {
+      "main": [
+        [{ "node": "No Action (skip/duplicate)", "type": "main", "index": 0 }],
+        [{ "node": "Check Duplicate Message", "type": "main", "index": 0 }]
+      ]
+    },
+    "Check Duplicate Message": {
+      "main": [
+        [{ "node": "Normalize Dedup Result", "type": "main", "index": 0 }]
+      ]
+    },
+    "Normalize Dedup Result": {
+      "main": [
+        [{ "node": "Already Processed?", "type": "main", "index": 0 }]
+      ]
+    },
+    "Already Processed?": {
+      "main": [
+        [{ "node": "No Action (skip/duplicate)", "type": "main", "index": 0 }],
+        [{ "node": "Upsert Lead", "type": "main", "index": 0 }]
+      ]
+    },
+    "Upsert Lead": {
+      "main": [
+        [{ "node": "Log Inbound Message", "type": "main", "index": 0 }]
+      ]
+    },
+    "Log Inbound Message": {
+      "main": [
+        [{ "node": "Fetch Lead State", "type": "main", "index": 0 }]
+      ]
+    },
+    "Fetch Lead State": {
+      "main": [
+        [{ "node": "Groq Conversation Brain", "type": "main", "index": 0 }]
+      ]
+    },
+    "Groq Conversation Brain": {
+      "main": [
+        [{ "node": "Parse Groq Response", "type": "main", "index": 0 }]
+      ]
+    },
+    "Parse Groq Response": {
+      "main": [
+        [{ "node": "Build DB Update SQL", "type": "main", "index": 0 }]
+      ]
+    },
+    "Build DB Update SQL": {
+      "main": [
+        [{ "node": "Update Lead in DB", "type": "main", "index": 0 }]
+      ]
+    },
+    "Update Lead in DB": {
+      "main": [
+        [{ "node": "Send WhatsApp Reply", "type": "main", "index": 0 }]
+      ]
+    },
+    "Send WhatsApp Reply": {
+      "main": [
+        [{ "node": "Log Outbound Message", "type": "main", "index": 0 }]
+      ]
+    },
+    "Log Outbound Message": {
+      "main": [
+        [{ "node": "Conversation Complete?", "type": "main", "index": 0 }]
+      ]
+    },
+    "Conversation Complete?": {
+      "main": [
+        [{ "node": "Score Tier (HOT / WARM / LOW)", "type": "main", "index": 0 }],
+        []
+      ]
+    },
+    "Score Tier (HOT / WARM / LOW)": {
+      "main": [
+        [{ "node": "Fetch Full Lead for Summary", "type": "main", "index": 0 }],
+        [{ "node": "Send Warm Lead Message", "type": "main", "index": 0 }],
+        [{ "node": "Send Low Priority Close", "type": "main", "index": 0 }]
+      ]
+    },
+    "Fetch Full Lead for Summary": {
+      "main": [
+        [{ "node": "Notify Counsellor (HOT)", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "saveExecutionProgress": true,
+    "executionTimeout": 60
+  },
+  "staticData": null,
+  "tags": ["alight-group", "whatsapp", "lead-qualification"],
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "383a9e16c65eb8d060f2acf2c711f882a9e4ce36bf5634017429b34793aacbee"
+  }
+}
