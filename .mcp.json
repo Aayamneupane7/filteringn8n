@@ -1,5 +1,9 @@
 {
   "mcpServers": {
+    "supabase": {
+      "type": "http",
+      "url": "https://mcp.supabase.com/mcp"
+    },
     "n8n": {
       "command": "npx",
       "args": ["-y", "n8n-mcp@latest"],
